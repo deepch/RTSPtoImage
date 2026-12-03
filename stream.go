@@ -2,129 +2,195 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"image"
 	"image/jpeg"
 	"log"
-	"os"
 	"time"
 
 	"github.com/deepch/vdk/av"
-	"github.com/deepch/vdk/cgo/ffmpeg"
-
+	"github.com/deepch/vdk/codec/h264parser"
 	"github.com/deepch/vdk/format/rtspv2"
 )
 
 var (
-	ErrorStreamExitNoVideoOnStream = errors.New("Stream Exit No Video On Stream")
-	ErrorStreamExitRtspDisconnect  = errors.New("Stream Exit Rtsp Disconnect")
-	ErrorStreamExitNoViewer        = errors.New("Stream Exit On Demand No Viewer")
+	errNoVideo     = errors.New("stream exit no video")
+	errDisconnect  = errors.New("stream exit rtsp disconnect")
+	errNoViewer    = errors.New("stream exit on demand no viewer")
+	errStopped     = errors.New("stream stopped")
+	errUnsupported = errors.New("stream video codec is not h264")
 )
 
-func serveStreams() {
-	for k, v := range Config.Streams {
-		if !v.OnDemand {
-			go RTSPWorkerLoop(k, v.URL, v.OnDemand)
-		}
+func serveStreams(ctx context.Context) {
+	for _, st := range Config.staticStreams() {
+		go RTSPWorkerLoop(ctx, st.Name, st.URL, false)
 	}
 }
 
-func RTSPWorkerLoop(name, url string, OnDemand bool) {
+func RTSPWorkerLoop(ctx context.Context, name, url string, onDemand bool) {
 	defer Config.RunUnlock(name)
 	for {
-		log.Println(name, "Stream Try Connect")
-		err := RTSPWorker(name, url, OnDemand)
-		if err != nil {
-			log.Println(err)
-		}
-		if OnDemand && !Config.HasViewer(name) {
-			log.Println(name, ErrorStreamExitNoViewer)
+		if ctx.Err() != nil {
 			return
 		}
-		time.Sleep(1 * time.Second)
+		log.Println(name, "stream try connect")
+		err := RTSPWorker(ctx, name, url, onDemand)
+		if err != nil {
+			log.Println(name, err)
+		}
+		if errors.Is(err, errStopped) || errors.Is(err, errNoViewer) {
+			return
+		}
+		if onDemand && !Config.HasViewer(name) {
+			log.Println(name, errNoViewer)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
 	}
 }
 
-func RTSPWorker(name, url string, OnDemand bool) error {
+func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
+	opt, ok := Config.options(name)
+	if !ok {
+		return errStopped
+	}
 	keyTest := time.NewTimer(20 * time.Second)
 	clientTest := time.NewTimer(20 * time.Second)
-	RTSPClient, err := rtspv2.Dial(rtspv2.RTSPClientOptions{URL: url, DisableAudio: false, DialTimeout: 3 * time.Second, ReadWriteTimeout: 3 * time.Second, Debug: false})
+	defer keyTest.Stop()
+	defer clientTest.Stop()
+
+	client, err := rtspv2.Dial(rtspv2.RTSPClientOptions{
+		URL:              rawURL,
+		DisableAudio:     true,
+		DialTimeout:      3 * time.Second,
+		ReadWriteTimeout: 5 * time.Second,
+		Debug:            Config.Server.Debug,
+	})
 	if err != nil {
 		return err
 	}
-	defer RTSPClient.Close()
-	if RTSPClient.CodecData != nil {
-		Config.coAd(name, RTSPClient.CodecData)
-	}
-	var VideoStart bool
-	var FrameDecoderSingle *ffmpeg.VideoDecoder
-	var FrameDecoderStream *ffmpeg.VideoDecoder
-	AudioOnly := true
+	defer client.Close()
 
-	var videoIDX int
-	for i, codec := range RTSPClient.CodecData {
-		if codec.Type().IsVideo() {
-			AudioOnly = false
-		}
-		if codec.Type().IsVideo() {
-			videoIDX = i
-		}
+	dec, videoIDX, err := decoderFromCodecs(client.CodecData)
+	if err != nil {
+		return err
 	}
-
-	if !AudioOnly {
-		FrameDecoderSingle, err = ffmpeg.NewVideoDecoder(RTSPClient.CodecData[videoIDX].(av.VideoCodecData))
-		if err != nil {
-			log.Fatalln("FrameDecoderSingle Error", err)
+	defer func() {
+		if dec != nil {
+			dec.Close()
 		}
+	}()
 
-		FrameDecoderStream, err = ffmpeg.NewVideoDecoder(RTSPClient.CodecData[videoIDX].(av.VideoCodecData))
-		if err != nil {
-			log.Fatalln("FrameDecoderStream Error", err)
-		}
-	}
+	var videoStart bool
+	var lastPublish time.Time
+	var posterWritten bool
+	interval := time.Second / time.Duration(opt.MJPEGFps)
 
 	for {
 		select {
+		case <-ctx.Done():
+			return errStopped
 		case <-clientTest.C:
-			if OnDemand && !Config.HasViewer(name) {
-				return ErrorStreamExitNoViewer
+			clientTest.Reset(20 * time.Second)
+			if onDemand && !Config.HasViewer(name) {
+				return errNoViewer
 			}
 		case <-keyTest.C:
-			return ErrorStreamExitNoVideoOnStream
-		case signals := <-RTSPClient.Signals:
-			switch signals {
+			return errNoVideo
+		case signal := <-client.Signals:
+			switch signal {
 			case rtspv2.SignalCodecUpdate:
-				Config.coAd(name, RTSPClient.CodecData)
-			case rtspv2.SignalStreamRTPStop:
-				return ErrorStreamExitRtspDisconnect
-			}
-		case packetAV := <-RTSPClient.OutgoingPacketQueue:
-			if AudioOnly || packetAV.IsKeyFrame {
-				keyTest.Reset(20 * time.Second)
-			}
-			if packetAV.IsKeyFrame {
-				VideoStart = true
-			}
-			//sample single frame decode encode to jpeg save on disk //
-			if packetAV.IsKeyFrame {
-				if pic, err := FrameDecoderSingle.DecodeSingle(packetAV.Data); err == nil && pic != nil {
-					if out, err := os.Create("./output.jpg"); err == nil {
-						if err = jpeg.Encode(out, &pic.Image, nil); err == nil {
-							log.Println("Poster Saved On Disk Ready ./output.jpg")
-						}
-					}
+				next, idx, err := decoderFromCodecs(client.CodecData)
+				if err != nil {
+					return err
 				}
+				if next == nil {
+					continue
+				}
+				if dec != nil {
+					dec.Close()
+				}
+				dec = next
+				videoIDX = idx
+			case rtspv2.SignalStreamRTPStop:
+				return errDisconnect
 			}
-			//sample stream video decode encode jpeg and play mjpeg over http //
-			if VideoStart {
-				if packetAV.Idx == int8(videoIDX) {
-					if pic, err := FrameDecoderStream.DecodeSingle(packetAV.Data); err == nil && pic != nil {
-						buf := new(bytes.Buffer)
-						if err = jpeg.Encode(buf, &pic.Image, nil); err == nil {
-							Config.cast(name, buf.Bytes())
-						}
-					}
+		case packet := <-client.OutgoingPacketQueue:
+			if packet == nil || dec == nil || packet.Idx != videoIDX {
+				continue
+			}
+			if packet.IsKeyFrame {
+				keyTest.Reset(20 * time.Second)
+				videoStart = true
+			}
+			if !videoStart {
+				continue
+			}
+			// Every picture is decoded so later P-frames still have references.
+			// JPEG output is limited to mjpeg_fps.
+			img, err := dec.Decode(packet.Data)
+			if err != nil {
+				log.Println(name, "decode", err)
+				continue
+			}
+			if img == nil {
+				continue
+			}
+			now := time.Now()
+			if !lastPublish.IsZero() && now.Sub(lastPublish) < interval {
+				continue
+			}
+			buf, err := encodeJPEG(img, opt.JPEGQuality)
+			if err != nil {
+				log.Println(name, "jpeg", err)
+				continue
+			}
+			lastPublish = now
+			Config.Broadcast(name, buf)
+			if opt.Poster && (packet.IsKeyFrame || !posterWritten) {
+				if err := writePoster(name, buf); err != nil {
+					log.Println(name, "poster", err)
+				} else {
+					posterWritten = true
 				}
 			}
 		}
 	}
+}
+
+func decoderFromCodecs(codecs []av.CodecData) (*h264Decoder, int8, error) {
+	if len(codecs) == 0 {
+		return nil, 0, nil
+	}
+	for i, codec := range codecs {
+		if codec == nil || !codec.Type().IsVideo() {
+			continue
+		}
+		h264, ok := codec.(h264parser.CodecData)
+		if !ok || codec.Type() != av.H264 {
+			return nil, 0, errUnsupported
+		}
+		dec, err := newH264Decoder(h264.AVCDecoderConfRecordBytes())
+		if err != nil {
+			return nil, 0, err
+		}
+		return dec, int8(i), nil
+	}
+	return nil, 0, errNoVideo
+}
+
+func encodeJPEG(img image.Image, quality int) ([]byte, error) {
+	buf := bytes.NewBuffer(make([]byte, 0, 64*1024))
+	if quality <= 0 || quality > 100 {
+		quality = defaultJPEGQuality
+	}
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

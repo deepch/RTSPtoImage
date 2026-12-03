@@ -1,11 +1,7 @@
 {
   "server": {
-    "http_port": ":8083"
+    "http_port": ":8083",
+    "debug": false
   },
-  "streams": {
-    "H264_TEST": {
-      "on_demand": false,
-      "url": "rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mov"
-    }
-  }
+  "streams": {}
 }
