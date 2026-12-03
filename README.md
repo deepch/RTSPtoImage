@@ -1,46 +1,74 @@
 # RTSPtoImage
 
-RTSP H264 to a JPEG poster and an MJPEG HTTP stream. Decoding uses FFmpeg.
+RTSP H264 camera in. Three outputs: a browser page, an MJPEG URL, and a JPEG file.
 
-![RTSPtoImage image](doc/demo4.png)
+![Player page: stream list on the left, live picture on the right](doc/player.png)
 
-## Recommendation
+## Start
 
-This is an example of getting pictures from an RTSP stream.
-
-- This is not a production media server.
-- For many IP cameras a snapshot HTTP URL is simpler. Dahua example: `http://<IP address>/onvif/media_service/snapshot?channel=0&subtype=0`
-- Hardware decode (CUDA, VideoToolbox, VAAPI) is not wired up. MJPEG is capped with `mjpeg_fps` so the process does not encode every camera frame.
-
-## Requirements
-
-Go 1.27 and FFmpeg libraries: libavcodec, libavutil, libswscale. FFmpeg 5 or newer. `avcodec_decode_video2` is not used.
-
-### macOS
+macOS:
 
 ```bash
 brew install go ffmpeg pkgconf
 ```
 
-### Debian / Ubuntu
+Debian / Ubuntu:
 
 ```bash
-apt install golang ffmpeg pkg-config gcc libc6-dev libavcodec-dev libavutil-dev libswscale-dev
+sudo apt install golang ffmpeg pkg-config gcc libc6-dev libavcodec-dev libavutil-dev libswscale-dev
 ```
 
-## Run
+FFmpeg 5 or newer.
 
 ```bash
 git clone https://github.com/deepch/RTSPtoImage
 cd RTSPtoImage
+```
+
+Put the camera in `config.json`. The name on the left of the page is the key (`demo1`, `cam1`, whatever you write).
+
+```json
+{
+  "server": {
+    "http_port": ":8083"
+  },
+  "streams": {
+    "demo1": {
+      "url": "rtsp://user:pass@192.168.1.20/Streaming/Channels/101",
+      "on_demand": true
+    },
+    "demo2": {
+      "url": "rtsp://user:pass@192.168.1.21/Streaming/Channels/101",
+      "on_demand": true
+    }
+  }
+}
+```
+
+```bash
 go run .
 ```
 
 Open http://127.0.0.1:8083
 
-`config.json` ships with an empty stream list, so the process starts before a camera is configured.
+For a stream named `demo1`:
 
-## Configuration
+| What | URL |
+| --- | --- |
+| Page | http://127.0.0.1:8083/player/demo1 |
+| Live MJPEG | http://127.0.0.1:8083/play/mjpeg/demo1 |
+| One JPEG | http://127.0.0.1:8083/snapshot/demo1 |
+| File on disk | `posters/demo1.jpg` |
+
+```bash
+curl -f -o shot.jpg http://127.0.0.1:8083/snapshot/demo1
+```
+
+The file in git has `"streams": {}`, so a fresh clone starts with an empty list. That is intentional. The log line `http listen :8083` means the process is up.
+
+Ctrl+C stops it.
+
+## Config
 
 ```json
 {
@@ -49,8 +77,8 @@ Open http://127.0.0.1:8083
     "debug": false
   },
   "streams": {
-    "cam1": {
-      "url": "rtsp://user:pass@camera/stream",
+    "demo1": {
+      "url": "rtsp://user:pass@192.168.1.20/stream",
       "on_demand": true,
       "mjpeg_fps": 5,
       "jpeg_quality": 75,
@@ -60,41 +88,64 @@ Open http://127.0.0.1:8083
 }
 ```
 
-`on_demand` starts the RTSP session when a viewer opens MJPEG or a snapshot. Without it, the stream connects at startup.
-
-Defaults when a field is omitted: port `:8083`, 5 frames per second, JPEG quality 75, poster on, debug off. Audio is not decoded.
-
-Posters are written to `posters/<name>.jpg`.
-
-## HTTP
-
-| Method | Path | Body |
+| Field | Default | |
 | --- | --- | --- |
-| GET | `/` | stream list and player |
-| GET | `/player/:suuid` | same page for one stream |
-| GET | `/play/mjpeg/:suuid` | `multipart/x-mixed-replace` MJPEG |
-| GET | `/snapshot/:suuid` | latest JPEG, or 404 when the stream or frame is missing |
+| `url` | | RTSP address. User and password go in the URL. |
+| `on_demand` | `false` | `true` connects only while a page, MJPEG, or snapshot is open. `false` connects at startup. |
+| `mjpeg_fps` | `5` | How often a new JPEG is encoded. The stream itself is still read in full, otherwise P-frames break. |
+| `jpeg_quality` | `75` | `1`…`100`. |
+| `poster` | `true` | Write `posters/<name>.jpg` on the first frame and on keyframes. |
+| `http_port` | `:8083` | |
+| `debug` | `false` | RTSP and HTTP request logs. |
 
-Unknown stream names return 404.
+Audio is dropped. A second camera is a second key in `streams`.
 
-Stop the process with Ctrl+C. Open connections close within a few seconds.
+An unknown name returns 404. `/snapshot` waits up to 5 seconds for the first frame, then returns `no frame`.
 
 ## Docker
 
+There is no published image. Build it locally:
+
 ```bash
 docker build -t rtsptoimage .
-docker run --rm -p 8083:8083 -v "$PWD/config.json:/app/config.json:ro" rtsptoimage
+docker run --rm -p 8083:8083 \
+  -v "$PWD/config.json:/app/config.json:ro" \
+  rtsptoimage
 ```
 
-## Limitations
+Posters stay inside the container unless you also mount a directory on `/app/posters`.
 
-Video: H264. Audio: none.
+## No picture
 
-## Team
+`demo1 stream try connect` and then an error is the dial. Check the URL from the same machine with `ffplay` or VLC before blaming the page.
 
-Deepch - https://github.com/deepch streaming developer
+`snapshot` returns `no frame` when the TCP connection worked but no decoded picture arrived in 5 seconds. The page stays blank for the same reason: `/play/mjpeg/...` sends nothing until the first JPEG.
 
-Dmitry - https://github.com/vdalex25 web developer
+The build fails looking for `libavcodec` when the FFmpeg headers are missing. Install the packages in [Start](#start). The program does not use `avcodec_decode_video2`.
+
+## Limits
+
+H264 only. No audio, no H265, no CUDA. Cameras are added by editing `config.json`, not in the browser.
+
+Many cameras already have a snapshot URL, and that is less work than decoding RTSP. Dahua:
+
+```text
+http://<camera>/onvif/media_service/snapshot?channel=0&subtype=0
+```
+
+## Tests
+
+```bash
+go test -cover ./...
+```
+
+That covers 97.0% of statements. The figure includes the publish loop, the viewer page, MJPEG, snapshots, and one real H264 picture. It does not include a live camera or FFmpeg allocation failures.
+
+## Authors
+
+Deepch — https://github.com/deepch
+
+Dmitry — https://github.com/vdalex25
 
 ## Other examples
 
@@ -104,4 +155,4 @@ Dmitry - https://github.com/vdalex25 web developer
 - [RTSPtoHLS](https://github.com/deepch/RTSPtoHLS)
 - [RTSPtoHLSLL](https://github.com/deepch/RTSPtoHLSLL)
 
-[![paypal.me/AndreySemochkin](https://ionicabizau.github.io/badges/paypal.svg)](https://www.paypal.me/AndreySemochkin) - You can make one-time donations via PayPal. I'll probably buy a ~~coffee~~ tea. :tea:
+[![paypal.me/AndreySemochkin](https://ionicabizau.github.io/badges/paypal.svg)](https://www.paypal.me/AndreySemochkin) — You can make one-time donations via PayPal. I'll probably buy a ~~coffee~~ tea. :tea:

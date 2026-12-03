@@ -9,15 +9,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var snapshotWait = 5 * time.Second
-
-func newHTTPServer() *http.Server {
-	return &http.Server{
-		Addr:              Config.Server.HTTPPort,
-		Handler:           newRouter(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-}
+var (
+	snapshotWait = 5 * time.Second
+	snapshotTick = 50 * time.Millisecond
+	mjpegIdle    = 10 * time.Second
+	idleTick     = 200 * time.Millisecond
+)
 
 func newRouter() *gin.Engine {
 	if Config.Server.Debug {
@@ -35,7 +32,6 @@ func newRouter() *gin.Engine {
 	router.GET("/player/:suuid", indexPage)
 	router.GET("/play/mjpeg/:suuid", playMJPEG)
 	router.GET("/snapshot/:suuid", snapshot)
-	router.StaticFS("/static", http.Dir("web/static"))
 	return router
 }
 
@@ -46,19 +42,15 @@ func indexPage(c *gin.Context) {
 		suuid = first
 	}
 	c.HTML(http.StatusOK, "index.tmpl", gin.H{
-		"port":     Config.Server.HTTPPort,
-		"suuid":    suuid,
-		"suuidMap": all,
-		"version":  "2",
+		"suuid":      suuid,
+		"streams":    all,
+		"hasStreams": len(all) > 0,
+		"known":      suuid != "" && Config.Has(suuid),
 	})
 }
 
 func playMJPEG(c *gin.Context) {
 	suuid := c.Param("suuid")
-	if !Config.Has(suuid) {
-		c.String(http.StatusNotFound, "stream not found\n")
-		return
-	}
 	id, ch, ok := Config.AddViewer(suuid)
 	if !ok {
 		c.String(http.StatusNotFound, "stream not found\n")
@@ -74,41 +66,32 @@ func playMJPEG(c *gin.Context) {
 	c.Header("Expires", "0")
 	c.Status(http.StatusOK)
 
-	noVideo := time.NewTimer(10 * time.Second)
-	defer noVideo.Stop()
+	deadline := time.Now().Add(mjpegIdle)
+	tick := time.NewTicker(idleTick)
+	defer tick.Stop()
 	for {
 		select {
 		case <-c.Request.Context().Done():
 			return
-		case <-noVideo.C:
-			return
+		case <-tick.C:
+			if time.Now().After(deadline) {
+				return
+			}
 		case frame, ok := <-ch:
 			if !ok {
 				return
 			}
-			if !noVideo.Stop() {
-				select {
-				case <-noVideo.C:
-				default:
-				}
-			}
-			noVideo.Reset(10 * time.Second)
 			if err := writeMJPEG(c.Writer, frame); err != nil {
 				return
 			}
-			if fl, ok := c.Writer.(http.Flusher); ok {
-				fl.Flush()
-			}
+			flush(c.Writer)
+			deadline = time.Now().Add(mjpegIdle)
 		}
 	}
 }
 
 func snapshot(c *gin.Context) {
 	suuid := c.Param("suuid")
-	if !Config.Has(suuid) {
-		c.String(http.StatusNotFound, "stream not found\n")
-		return
-	}
 	id, _, ok := Config.AddViewer(suuid)
 	if !ok {
 		c.String(http.StatusNotFound, "stream not found\n")
@@ -119,7 +102,7 @@ func snapshot(c *gin.Context) {
 
 	deadline := time.NewTimer(snapshotWait)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(snapshotTick)
 	defer tick.Stop()
 	for {
 		if jpg, ok := Config.LatestJPEG(suuid); ok {
@@ -134,6 +117,12 @@ func snapshot(c *gin.Context) {
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+func flush(w http.ResponseWriter) {
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
 	}
 }
 

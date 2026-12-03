@@ -22,6 +22,36 @@ var (
 	errUnsupported = errors.New("stream video codec is not h264")
 )
 
+var (
+	noKeyTimeout      = 20 * time.Second
+	viewerCheckEvery  = 20 * time.Second
+	restartDelay      = time.Second
+	openStreamDecoder = decoderFromCodecs
+	encodeFrame       = encodeJPEG
+)
+
+// packetSession is the piece of an RTSP client the publish loop reads.
+type packetSession interface {
+	Close()
+	Packets() <-chan *av.Packet
+	Signals() <-chan int
+	Codecs() []av.CodecData
+}
+
+type rtspSession struct {
+	c *rtspv2.RTSPClient
+}
+
+func (s *rtspSession) Close()                     { s.c.Close() }
+func (s *rtspSession) Packets() <-chan *av.Packet { return s.c.OutgoingPacketQueue }
+func (s *rtspSession) Signals() <-chan int        { return s.c.Signals }
+func (s *rtspSession) Codecs() []av.CodecData     { return s.c.CodecData }
+
+type frameDecoder interface {
+	Decode([]byte) (*image.YCbCr, error)
+	Close()
+}
+
 func serveStreams(ctx context.Context) {
 	for _, st := range Config.staticStreams() {
 		go RTSPWorkerLoop(ctx, st.Name, st.URL, false)
@@ -49,21 +79,15 @@ func RTSPWorkerLoop(ctx context.Context, name, url string, onDemand bool) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(restartDelay):
 		}
 	}
 }
 
 func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
-	opt, ok := Config.options(name)
-	if !ok {
+	if _, ok := Config.options(name); !ok {
 		return errStopped
 	}
-	keyTest := time.NewTimer(20 * time.Second)
-	clientTest := time.NewTimer(20 * time.Second)
-	defer keyTest.Stop()
-	defer clientTest.Stop()
-
 	client, err := rtspv2.Dial(rtspv2.RTSPClientOptions{
 		URL:              rawURL,
 		DisableAudio:     true,
@@ -75,8 +99,24 @@ func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
 		return err
 	}
 	defer client.Close()
+	return runSession(ctx, name, onDemand, &rtspSession{c: client})
+}
 
-	dec, videoIDX, err := decoderFromCodecs(client.CodecData)
+func runSession(ctx context.Context, name string, onDemand bool, client packetSession) error {
+	opt, ok := Config.options(name)
+	if !ok {
+		return errStopped
+	}
+	fps := opt.MJPEGFps
+	if fps <= 0 {
+		fps = defaultMJPEGFPS
+	}
+	keyTest := time.NewTimer(noKeyTimeout)
+	clientTest := time.NewTimer(viewerCheckEvery)
+	defer keyTest.Stop()
+	defer clientTest.Stop()
+
+	dec, videoIDX, err := openStreamDecoder(client.Codecs())
 	if err != nil {
 		return err
 	}
@@ -89,23 +129,23 @@ func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
 	var videoStart bool
 	var lastPublish time.Time
 	var posterWritten bool
-	interval := time.Second / time.Duration(opt.MJPEGFps)
+	interval := time.Second / time.Duration(fps)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return errStopped
 		case <-clientTest.C:
-			clientTest.Reset(20 * time.Second)
+			clientTest.Reset(viewerCheckEvery)
 			if onDemand && !Config.HasViewer(name) {
 				return errNoViewer
 			}
 		case <-keyTest.C:
 			return errNoVideo
-		case signal := <-client.Signals:
+		case signal := <-client.Signals():
 			switch signal {
 			case rtspv2.SignalCodecUpdate:
-				next, idx, err := decoderFromCodecs(client.CodecData)
+				next, idx, err := openStreamDecoder(client.Codecs())
 				if err != nil {
 					return err
 				}
@@ -120,12 +160,12 @@ func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
 			case rtspv2.SignalStreamRTPStop:
 				return errDisconnect
 			}
-		case packet := <-client.OutgoingPacketQueue:
+		case packet := <-client.Packets():
 			if packet == nil || dec == nil || packet.Idx != videoIDX {
 				continue
 			}
 			if packet.IsKeyFrame {
-				keyTest.Reset(20 * time.Second)
+				keyTest.Reset(noKeyTimeout)
 				videoStart = true
 			}
 			if !videoStart {
@@ -145,7 +185,7 @@ func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
 			if !lastPublish.IsZero() && now.Sub(lastPublish) < interval {
 				continue
 			}
-			buf, err := encodeJPEG(img, opt.JPEGQuality)
+			buf, err := encodeFrame(img, opt.JPEGQuality)
 			if err != nil {
 				log.Println(name, "jpeg", err)
 				continue
@@ -163,7 +203,7 @@ func RTSPWorker(ctx context.Context, name, rawURL string, onDemand bool) error {
 	}
 }
 
-func decoderFromCodecs(codecs []av.CodecData) (*h264Decoder, int8, error) {
+func decoderFromCodecs(codecs []av.CodecData) (frameDecoder, int8, error) {
 	if len(codecs) == 0 {
 		return nil, 0, nil
 	}
@@ -185,6 +225,9 @@ func decoderFromCodecs(codecs []av.CodecData) (*h264Decoder, int8, error) {
 }
 
 func encodeJPEG(img image.Image, quality int) ([]byte, error) {
+	if img == nil {
+		return nil, errors.New("jpeg: nil image")
+	}
 	buf := bytes.NewBuffer(make([]byte, 0, 64*1024))
 	if quality <= 0 || quality > 100 {
 		quality = defaultJPEGQuality

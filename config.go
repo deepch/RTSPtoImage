@@ -17,7 +17,11 @@ const (
 	defaultJPEGQuality = 75
 )
 
-var rootCtx = context.Background()
+var (
+	rootCtx    = context.Background()
+	randRead   = rand.Read
+	failConfig = log.Fatalln
+)
 
 func setRootContext(ctx context.Context) {
 	rootCtx = ctx
@@ -71,7 +75,7 @@ type fileConfig struct {
 func mustLoadConfig(path string) *ConfigST {
 	cfg, err := loadConfigFile(path)
 	if err != nil {
-		log.Fatalln(err)
+		failConfig(err)
 	}
 	return cfg
 }
@@ -276,7 +280,7 @@ func sendLatest(ch chan []byte, frame []byte) {
 
 func pseudoUUID() string {
 	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := randRead(b); err != nil {
 		return fmt.Sprintf("viewer-%d", os.Getpid())
 	}
 	return fmt.Sprintf("%X-%X-%X-%X-%X", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
