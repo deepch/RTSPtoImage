@@ -83,6 +83,25 @@ static int scale_to_yuv420(struct SwsContext *sws, AVFrame *src, uint8_t *y, uin
 static void copy_err(int err, char *buf, int n) {
 	av_strerror(err, buf, (size_t)n);
 }
+
+static AVFrame *probe_frame(int w, int h, int fill) {
+	AVFrame *f = av_frame_alloc();
+	if (!f) {
+		return 0;
+	}
+	f->width = w;
+	f->height = h;
+	f->format = AV_PIX_FMT_YUV420P;
+	if (!fill) {
+		return f;
+	}
+	if (av_frame_get_buffer(f, 32) < 0) {
+		av_frame_free(&f);
+		return 0;
+	}
+	memset(f->data[0], 40, (size_t)f->linesize[0] * (size_t)h);
+	return f;
+}
 */
 import "C"
 import (
@@ -178,6 +197,18 @@ func (d *h264Decoder) drain() (*image.YCbCr, error) {
 			last = img
 		}
 	}
+}
+
+// toImageProbe checks size handling with a frame that was not decoded.
+// fill allocates a YUV420 buffer so the scaler can run.
+func (d *h264Decoder) toImageProbe(w, h int, fill bool) (*image.YCbCr, error) {
+	filled := C.int(0)
+	if fill {
+		filled = 1
+	}
+	frame := C.probe_frame(C.int(w), C.int(h), filled)
+	defer C.av_frame_free(&frame)
+	return d.toImage(frame)
 }
 
 func (d *h264Decoder) toImage(frame *C.AVFrame) (*image.YCbCr, error) {

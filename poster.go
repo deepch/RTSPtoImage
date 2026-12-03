@@ -11,7 +11,7 @@ var posterDir = "posters"
 func writePoster(name string, data []byte) error {
 	clean := strings.ReplaceAll(name, string(os.PathSeparator), "_")
 	clean = filepath.Base(clean)
-	if clean == "." || clean == "" || clean == string(filepath.Separator) {
+	if clean == "." || clean == "" || clean == ".." || clean == string(filepath.Separator) {
 		clean = "stream"
 	}
 	dir := posterDir
@@ -33,5 +33,9 @@ func writePoster(name string, data []byte) error {
 		return err
 	}
 	dest := filepath.Join(dir, clean+".jpg")
-	return os.Rename(tmpName, dest)
+	if err := os.Rename(tmpName, dest); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }

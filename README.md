@@ -2,7 +2,7 @@
 
 RTSP H264 camera in. Three outputs: a browser page, an MJPEG URL, and a JPEG file.
 
-![Player page: stream list on the left, live picture on the right](doc/demo4.png)
+![Player page: stream list on the left, live picture on the right](doc/player.png)
 
 ## Start
 
@@ -132,6 +132,14 @@ Many cameras already have a snapshot URL, and that is less work than decoding RT
 ```text
 http://<camera>/onvif/media_service/snapshot?channel=0&subtype=0
 ```
+
+## Tests
+
+```bash
+go test -cover ./...
+```
+
+That covers 97.0% of statements. The figure includes the publish loop, the viewer page, MJPEG, snapshots, and one real H264 picture. It does not include a live camera or FFmpeg allocation failures.
 
 ## Authors
 
