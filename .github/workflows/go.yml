@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: FFmpeg libraries
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libavcodec-dev libavutil-dev libswscale-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libavcodec-dev libavutil-dev libswscale-dev nasm
       - name: Format
         run: test -z "$(gofmt -l .)"
       - name: Vet
