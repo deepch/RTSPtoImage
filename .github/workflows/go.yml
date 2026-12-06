@@ -17,14 +17,27 @@ jobs:
         with:
           go-version-file: go.mod
       - name: FFmpeg libraries
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libavcodec-dev libavutil-dev libswscale-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libavcodec-dev libavutil-dev libswscale-dev nasm
       - name: Format
         run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
       - name: Tests with the race detector
         run: go test -race ./...
-      - name: Docker image builds and links
+      - name: Tests against the minimal static FFmpeg of the releases
+        run: make test-static
+      - name: Docker image builds and runs
         run: |
           docker build -t rtsptoimage .
-          ! docker run --rm --entrypoint ldd rtsptoimage /app/rtsptoimage | grep "not found"
+          docker run --rm rtsptoimage -version
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 nasm zip
+      - name: Release archive for Windows
+        run: make dist VERSION=ci TARGET_OS=windows TARGET_ARCH=amd64

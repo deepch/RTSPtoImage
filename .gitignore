@@ -3,3 +3,6 @@
 bin/
 posters/
 /rtsptoimage
+/dist/
+/rtsptoimage.exe
+/.ffmpeg/

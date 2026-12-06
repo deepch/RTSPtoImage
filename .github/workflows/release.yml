@@ -1,0 +1,138 @@
+name: Release
+
+# Push a tag such as v1.2.3: self-contained binaries (minimal static
+# FFmpeg linked in) go to a GitHub release, a multi-arch image to ghcr.io.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux/amd64, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, platform: linux/arm64, arch: arm64 }
+          # GitHub's ARM runners cannot run 32-bit code: emulated.
+          - { runner: ubuntu-24.04, platform: linux/arm/v7, arch: arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: matrix.arch == 'arm'
+        uses: docker/setup-qemu-action@v4
+      # Built on Alpine (musl), so the binary is fully static.
+      - name: Test and build in Alpine
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} -v "$PWD":/src -w /src golang:1.27-alpine sh -euc '
+            apk add --no-cache build-base nasm pkgconf curl xz make git zip
+            git config --global --add safe.directory /src
+            if [ ${{ matrix.arch }} != arm ]; then make test-static; fi
+            make dist VERSION=${{ github.ref_name }} TARGET_ARCH=${{ matrix.arch }}
+            chown -R '"$(id -u):$(id -g)"' dist'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: brew install nasm
+      - run: make test-static
+      - run: make dist VERSION=${{ github.ref_name }} TARGET_ARCH=arm64
+      - run: make dist VERSION=${{ github.ref_name }} TARGET_ARCH=amd64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 nasm zip
+      - run: make dist VERSION=${{ github.ref_name }} TARGET_OS=windows TARGET_ARCH=amd64
+      - run: make dist VERSION=${{ github.ref_name }} TARGET_OS=windows TARGET_ARCH=386
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+
+  release:
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cd ..
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+  docker:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          path: dist
+          merge-multiple: true
+      - name: Binaries per platform
+        run: |
+          mkdir -p ctx
+          cp config.json ctx/
+          for a in amd64 arm64 armv7; do
+            mkdir -p ctx/bin/linux_$a
+            tar -xzf dist/*_linux_$a.tar.gz -C ctx/bin/linux_$a --strip-components=1
+          done
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+      - uses: docker/build-push-action@v7
+        with:
+          context: ctx
+          file: tools/docker/Dockerfile.release
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

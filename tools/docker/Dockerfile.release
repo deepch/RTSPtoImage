@@ -1,0 +1,12 @@
+# Release image from the binaries the Release workflow already built
+# (bin/linux_amd64, bin/linux_arm64, bin/linux_armv7): no compiling, no
+# emulation for the other architectures.
+FROM gcr.io/distroless/static-debian12
+ARG TARGETARCH TARGETVARIANT
+WORKDIR /app
+COPY bin/linux_${TARGETARCH}${TARGETVARIANT}/rtsptoimage /app/rtsptoimage
+COPY config.json /app/config.json
+VOLUME /app/posters
+EXPOSE 8083
+ENTRYPOINT ["/app/rtsptoimage"]
+CMD ["-config", "/app/config.json"]
