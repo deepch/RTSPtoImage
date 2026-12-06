@@ -34,38 +34,43 @@ at the rate you choose.
 
 ## Quick start
 
-Requires Go 1.26 or newer, a C compiler and FFmpeg 5 or newer with its
-development headers:
+Download the archive for your system from
+[Releases](https://github.com/deepch/RTSPtoImage/releases/latest), unpack it, put your camera URL into
+`config.json` and start it:
 
 ```bash
-# macOS
-brew install go ffmpeg pkgconf
-# Debian, Ubuntu
-sudo apt install golang gcc pkg-config libavcodec-dev libavutil-dev libswscale-dev
-```
-
-```bash
-git clone https://github.com/deepch/RTSPtoImage
-cd RTSPtoImage
-# put your camera URL into config.json
-go run .
+tar -xzf rtsptoimage_v1.0.0_linux_amd64.tar.gz
+cd rtsptoimage_v1.0.0_linux_amd64
+./rtsptoimage
 ```
 
 Open <http://127.0.0.1:8083>, or put
 `<img src="http://127.0.0.1:8083/stream/mjpeg/{name}">` into any page.
 
+The release binaries for Linux (x86-64, ARM64, ARMv7), Windows (x64, x86)
+and macOS (Apple silicon, Intel) have a minimal FFmpeg built in: nothing
+else to install ([which archive](doc/guide.md#download)). The Linux ones
+are fully static and run on any distribution. `./rtsptoimage -version`
+prints the version.
+
+Docker, for `linux/amd64`, `linux/arm64` and `linux/arm/v7`:
+
 ```bash
-go build -o rtsptoimage .
-./rtsptoimage -config /etc/rtsptoimage.json
-curl -o shot.jpg http://127.0.0.1:8083/stream/snapshot/garage
+docker run -p 8083:8083 -v $PWD/config.json:/app/config.json \
+  -v $PWD/posters:/app/posters ghcr.io/deepch/rtsptoimage
 ```
 
-Docker (FFmpeg included):
+From source, with Go 1.26 or newer and a C compiler. `make build` links
+the FFmpeg installed on the machine (FFmpeg 5 or newer with headers),
+`make static` builds the minimal FFmpeg and links it in:
 
 ```bash
-docker build -t rtsptoimage .
-docker run -p 8083:8083 -v $PWD/config.json:/app/config.json \
-  -v $PWD/posters:/app/posters rtsptoimage
+# macOS: brew install go ffmpeg pkgconf
+# Debian, Ubuntu: sudo apt install golang gcc pkg-config libavcodec-dev libavutil-dev libswscale-dev
+git clone https://github.com/deepch/RTSPtoImage
+cd RTSPtoImage
+make build        # or: make static
+./rtsptoimage -config /etc/rtsptoimage.json
 ```
 
 ## How it works
@@ -170,21 +175,34 @@ whatever URL the client sends; do not expose it to untrusted networks.
 - **No hardware decoding**; libavcodec decodes in software.
 - **MJPEG** is bandwidth-hungry (each picture is a full JPEG) and has no
   timing; it is meant for previews, not for smooth video.
-- **cgo**: the binary links FFmpeg dynamically, so it is built on (or
-  for) the machine that runs it. The Docker image avoids that.
+- **cgo**: binaries are built per platform. Release builds exist for
+  Linux, Windows and macOS; for other systems build from source.
 
 ## Development
 
 ```bash
-go test -race ./...
+make check        # gofmt, go vet, tests with the race detector
+make test-static  # the tests against the minimal FFmpeg of the releases
+make dist         # release archive for this platform in dist/
+make help         # all targets
 ```
 
 The tests decode H.264 and H.265 clips with libavcodec and run the
 server against a fake camera, reading MJPEG, snapshots and posters over
 HTTP.
 
+A release is a tag: `git tag v1.2.3 && git push origin v1.2.3`. The
+Release workflow builds and tests on Linux (Alpine, static), macOS and
+Windows (mingw-w64), attaches the archives with `SHA256SUMS` to a GitHub
+release and pushes the Docker image to `ghcr.io/deepch/rtsptoimage`
+(tags `1.2.3`, `1.2`, `1`, `latest`).
+
 ## License
 
-MIT. Uses [FFmpeg](https://ffmpeg.org) (LGPL 2.1+, linked dynamically).
+MIT. Uses [FFmpeg](https://ffmpeg.org) (LGPL 2.1+): `make build` links
+it dynamically; release binaries and the Docker image link FFmpeg 8.1.4
+statically, built from the unmodified source by
+[tools/ffmpeg/build.sh](tools/ffmpeg/build.sh) (the license text is in each
+archive). To relink with another FFmpeg, build from source.
 Authors: [deepch](https://github.com/deepch) (streaming),
 [vdalex25](https://github.com/vdalex25) (web).

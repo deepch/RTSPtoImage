@@ -16,26 +16,76 @@ endpoints in [api.md](api.md).
 
 ## Install
 
-RTSPtoImage decodes video with FFmpeg's libavcodec through cgo, so it
-needs a C compiler and the FFmpeg development headers (FFmpeg 5 or
-newer) to build, and the FFmpeg libraries to run.
+### Download
 
-### macOS
+Archives for every release are on the
+[Releases](https://github.com/deepch/RTSPtoImage/releases/latest) page. Each binary has a minimal FFmpeg
+(H.264 and H.265 decoders) built in, so nothing else is needed:
+
+| Archive | For |
+|---|---|
+| `linux_amd64` | Linux on x86-64 PCs and servers |
+| `linux_arm64` | Raspberry Pi 3/4/5 with a 64-bit OS, ARM servers, most ARM NAS |
+| `linux_armv7` | Raspberry Pi 2/3/4 with a 32-bit OS, older ARM boards |
+| `windows_amd64`, `windows_386` | Windows (`.zip`) |
+| `darwin_arm64`, `darwin_amd64` | macOS on Apple silicon, on Intel |
+
+The Linux binaries are fully static: they run on any distribution,
+including Alpine and old releases. Each archive holds the binary, a
+sample `config.json`, the README and the licenses. Check a download
+against `SHA256SUMS`:
 
 ```bash
-brew install go ffmpeg pkgconf
-git clone https://github.com/deepch/RTSPtoImage
-cd RTSPtoImage
-go build -o rtsptoimage .
+sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-### Debian, Ubuntu, Raspberry Pi OS
+macOS refuses to start an unsigned program downloaded from the internet;
+clear the quarantine flag once:
 
 ```bash
-sudo apt install golang gcc pkg-config libavcodec-dev libavutil-dev libswscale-dev
+xattr -d com.apple.quarantine ./rtsptoimage
+```
+
+### Docker
+
+```bash
+docker run -d --name cams -p 8083:8083 \
+  -v $PWD/config.json:/app/config.json \
+  -v $PWD/posters:/app/posters ghcr.io/deepch/rtsptoimage:1
+```
+
+Images: `linux/amd64`, `linux/arm64` and `linux/arm/v7`. Tags `latest`,
+`1`, `1.0`, `1.0.0` follow the releases; pin a full version for
+reproducible deployments. To build the image yourself: `make docker`.
+
+### From source
+
+RTSPtoImage decodes video with FFmpeg's libavcodec through cgo, so a
+build needs Go 1.26 or newer and a C compiler. There are two ways to get
+FFmpeg into it:
+
+- `make build` links the FFmpeg installed on the machine (FFmpeg 5 or
+  newer with headers). The binary then needs those libraries to run.
+- `make static` downloads FFmpeg 8.1.4, builds only what RTSPtoImage uses
+  (about a minute) and links it in, like the release binaries. x86
+  machines need `nasm` for it.
+
+macOS:
+
+```bash
+brew install go ffmpeg pkgconf    # nasm instead of ffmpeg for make static
 git clone https://github.com/deepch/RTSPtoImage
 cd RTSPtoImage
-go build -o rtsptoimage .
+make build
+```
+
+Debian, Ubuntu, Raspberry Pi OS:
+
+```bash
+sudo apt install golang gcc make pkg-config libavcodec-dev libavutil-dev libswscale-dev
+git clone https://github.com/deepch/RTSPtoImage
+cd RTSPtoImage
+make build
 ```
 
 Only these three `-dev` packages are needed; the version-numbered
@@ -43,20 +93,11 @@ packages from old instructions (`libavcodec-ffmpeg56`) no longer exist.
 If the distribution's Go is older than 1.26, install Go from
 <https://go.dev/dl/>.
 
-### Windows
-
-Use Docker or WSL (Ubuntu): building against FFmpeg with cgo on Windows
-needs MSYS2 and is not covered here.
-
-### Docker
-
-The image contains FFmpeg; nothing else to install:
+Windows binaries are cross-compiled from Linux with mingw-w64:
 
 ```bash
-docker build -t rtsptoimage .
-docker run -d --name cams -p 8083:8083 \
-  -v $PWD/config.json:/app/config.json \
-  -v $PWD/posters:/app/posters rtsptoimage
+sudo apt install mingw-w64 nasm zip
+make dist TARGET_OS=windows TARGET_ARCH=amd64
 ```
 
 ### Without a config file
@@ -318,7 +359,7 @@ stream to log the RTSP dialogue, and on `server` to log every request.
 | build: `Package libavcodec was not found in the pkg-config search path` | FFmpeg headers or pkg-config missing | install the packages from [Install](#install) |
 | build: `avcodec_decode_video2` or `wrap_avcodec_decode_audio4` errors | an old version that used vdk's FFmpeg bindings, removed in FFmpeg 5+ | update; this version uses `avcodec_send_packet` |
 | `Unable to locate package libavcodec-ffmpeg56` | old package names | `libavcodec-dev libavutil-dev libswscale-dev` |
-| start: `libavcodec.so.NN: cannot open shared object file` | built on another machine or before an FFmpeg upgrade | rebuild on the machine that runs it, or use Docker |
+| start: `libavcodec.so.NN: cannot open shared object file` | a `make build` binary moved to another machine, or FFmpeg was upgraded | use a release binary or `make static`, or rebuild on that machine |
 | *dial tcp ... connection refused* | wrong IP or port, camera off | check the URL with `ffprobe rtsp://...` from the server |
 | ... `401 Unauthorized` | wrong credentials or unencoded special characters | percent-encode the password |
 | 415, *no H.264 or H.265 video* | MJPEG or MPEG-4 camera stream | switch the camera to H.264 |

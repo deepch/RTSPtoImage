@@ -4,7 +4,7 @@
 package decode
 
 /*
-#cgo pkg-config: libavcodec libavutil libswscale
+#cgo pkg-config: libswscale libavcodec libavutil
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>

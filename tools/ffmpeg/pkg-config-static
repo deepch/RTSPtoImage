@@ -1,0 +1,3 @@
+#!/bin/sh
+# pkg-config with --static, so cgo links FFmpeg's private dependencies.
+exec pkg-config --static "$@"
