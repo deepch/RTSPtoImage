@@ -1,7 +1,11 @@
 {
   "server": {
-    "http_port": ":8083",
-    "debug": false
+    "http_port": ":8083"
   },
-  "streams": {}
+  "streams": {
+    "H264_AAC": {
+      "on_demand": true,
+      "url": "rtsp://171.25.232.20/d7b92541b4914c8e98104cba907864f8"
+    }
+  }
 }
