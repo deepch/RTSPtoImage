@@ -1,3 +1,5 @@
 .idea/
+
+bin/
 posters/
-rtsptoimage
+/rtsptoimage
