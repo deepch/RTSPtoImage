@@ -339,10 +339,12 @@ func (s *session) feed(ctx context.Context) error {
 			silence.Reset(s.silent)
 			if now, g := v.Codecs(); g != gen && now != nil {
 				gen = g
-				dec.Close()
-				if dec, idx, err = openDecoder(now); err != nil {
+				next, track, err := openDecoder(now)
+				if err != nil {
 					return err
 				}
+				dec.Close()
+				dec, idx = next, track
 				synced = false
 			}
 			if int(pkt.Idx) != idx {

@@ -56,7 +56,7 @@ type Server struct {
 	sessions *sessions
 
 	mu   sync.Mutex
-	urls map[string]string // id -> RTSP URL for streams played by URL
+	urls map[string]registration // id -> RTSP URL for streams played by URL
 }
 
 // New builds the handler and starts the background sessions (streams
@@ -77,7 +77,7 @@ func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
 		opts:     opts,
 		mux:      http.NewServeMux(),
 		sessions: newSessions(ctx, opts.IdleTimeout, opts.NoPacketTimeout),
-		urls:     map[string]string{},
+		urls:     map[string]registration{},
 	}
 	for name, so := range opts.Streams {
 		if st, ok := hub.Get(name); ok && so.Background {
@@ -110,6 +110,8 @@ func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
 		s.mux.HandleFunc("GET /grid", s.grid)
 		s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	}
+	s.sessions.wg.Add(1)
+	go s.reap()
 	return s, nil
 }
 
@@ -238,9 +240,10 @@ func (s *Server) byURL(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(u))
 	id := "url-" + hex.EncodeToString(sum[:8])
-	s.mu.Lock()
-	s.urls[id] = u
-	s.mu.Unlock()
+	if !s.register(id, u) {
+		http.Error(w, "dynamic URL limit reached", http.StatusServiceUnavailable)
+		return
+	}
 	mjpeg, snapshot := links(id)
 	writeJSON(w, http.StatusOK, map[string]string{"mjpeg": mjpeg, "snapshot": snapshot})
 }
@@ -257,9 +260,7 @@ func (s *Server) lookup(id string) (*relay.Stream, error) {
 	if st, ok := s.hub.Get(id); ok {
 		return st, nil
 	}
-	s.mu.Lock()
-	u, ok := s.urls[id]
-	s.mu.Unlock()
+	u, ok := s.resolve(id)
 	if !ok {
 		return nil, relay.ErrNotFound
 	}
