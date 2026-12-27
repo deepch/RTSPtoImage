@@ -191,7 +191,7 @@ The tests decode H.264 and H.265 clips with libavcodec and run the
 server against a fake camera, reading MJPEG, snapshots and posters over
 HTTP.
 
-A release is a tag: `git tag v1.2.3 && git push origin v1.2.3`. The
+Publish a GitHub release for a version tag such as `v1.2.3`. The
 Release workflow builds and tests on Linux (Alpine, static), macOS and
 Windows (mingw-w64), attaches the archives with `SHA256SUMS` to a GitHub
 release and pushes the Docker image to `ghcr.io/deepch/rtsptoimage`
