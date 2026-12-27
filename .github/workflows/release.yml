@@ -1,16 +1,17 @@
 name: Release
 
-# Push a tag such as v1.2.3: self-contained binaries (minimal static
-# FFmpeg linked in) go to a GitHub release, a multi-arch image to ghcr.io.
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
+concurrency: release-${{ github.event.release.tag_name }}
+
 jobs:
   linux:
+    if: startsWith(github.event.release.tag_name, 'v')
     strategy:
       matrix:
         include:
@@ -28,11 +29,11 @@ jobs:
       # Built on Alpine (musl), so the binary is fully static.
       - name: Test and build in Alpine
         run: |
-          docker run --rm --platform ${{ matrix.platform }} -v "$PWD":/src -w /src golang:1.27-alpine sh -euc '
+          docker run --rm -e GITHUB_REF_NAME --platform ${{ matrix.platform }} -v "$PWD":/src -w /src golang:1.27-alpine sh -euc '
             apk add --no-cache build-base nasm pkgconf curl xz make git zip
             git config --global --add safe.directory /src
             if [ ${{ matrix.arch }} != arm ]; then make test-static; fi
-            make dist VERSION=${{ github.ref_name }} TARGET_ARCH=${{ matrix.arch }}
+            make dist VERSION="$GITHUB_REF_NAME" TARGET_ARCH=${{ matrix.arch }}
             chown -R '"$(id -u):$(id -g)"' dist'
       - uses: actions/upload-artifact@v7
         with:
@@ -40,6 +41,7 @@ jobs:
           path: dist/*
 
   macos:
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
@@ -50,15 +52,16 @@ jobs:
           go-version-file: go.mod
       - run: brew install nasm
       - run: make test-static
-      - run: make dist VERSION=${{ github.ref_name }} TARGET_ARCH=arm64
-      - run: make dist VERSION=${{ github.ref_name }} TARGET_ARCH=amd64
+      - run: make dist VERSION="$GITHUB_REF_NAME" TARGET_ARCH=arm64
+      - run: make dist VERSION="$GITHUB_REF_NAME" TARGET_ARCH=amd64
       - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*
 
   windows:
-    runs-on: ubuntu-26.04
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,8 +70,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 nasm zip
-      - run: make dist VERSION=${{ github.ref_name }} TARGET_OS=windows TARGET_ARCH=amd64
-      - run: make dist VERSION=${{ github.ref_name }} TARGET_OS=windows TARGET_ARCH=386
+      - run: make dist VERSION="$GITHUB_REF_NAME" TARGET_OS=windows TARGET_ARCH=amd64
+      - run: make dist VERSION="$GITHUB_REF_NAME" TARGET_OS=windows TARGET_ARCH=386
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -90,11 +93,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cd ..
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
   docker:
-    needs: linux
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
