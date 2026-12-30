@@ -137,12 +137,12 @@ password: `@` → `%40`, `:` → `%3A`, `#` → `%23`, `/` → `%2F`.
 
 | Vendor | Main stream | Sub stream |
 |---|---|---|
-| Hikvision, HiLook | `rtsp://user:pass@ip:554/Streaming/Channels/101` | `.../Channels/102` |
-| Dahua, Amcrest, Lorex | `rtsp://user:pass@ip:554/cam/realmonitor?channel=1&subtype=0` | `subtype=1` |
-| Reolink | `rtsp://user:pass@ip:554/h264Preview_01_main` | `h264Preview_01_sub` |
-| Axis | `rtsp://user:pass@ip/axis-media/media.amp` | `?resolution=640x360` |
-| TP-Link Tapo | `rtsp://user:pass@ip:554/stream1` | `stream2` |
-| Uniview | `rtsp://user:pass@ip:554/media/video1` | `media/video2` |
+| Hikvision, HiLook | `rtsp://camera.example:554/Streaming/Channels/101` | `.../Channels/102` |
+| Dahua, Amcrest, Lorex | `rtsp://camera.example:554/cam/realmonitor?channel=1&subtype=0` | `subtype=1` |
+| Reolink | `rtsp://camera.example:554/h264Preview_01_main` | `h264Preview_01_sub` |
+| Axis | `rtsp://camera.example/axis-media/media.amp` | `?resolution=640x360` |
+| TP-Link Tapo | `rtsp://camera.example:554/stream1` | `stream2` |
+| Uniview | `rtsp://camera.example:554/media/video1` | `media/video2` |
 | ONVIF cameras | ask the camera: ONVIF Device Manager shows the stream URI | |
 
 `rtsps://` works too (TLS, port 322 by default). The certificate is

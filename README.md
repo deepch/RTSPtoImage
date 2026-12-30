@@ -1,4 +1,14 @@
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
+
 # RTSPtoImage
+
+[![Go 1.26.0](https://img.shields.io/badge/Go-1.26.0-007d9c)](go.mod) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Guide](doc/guide.md) · [API](doc/api.md) · [Configuration](config.json) · [Compose](doc/compose.yaml) · [Downloads v1.0.0](https://github.com/deepch/RTSPtoImage/releases/tag/v1.0.0) (`./rtsptoimage -version`)
+
+**Media path** · RTSP → MJPEG / JPEG · H.264 / H.265 → JPEG
+
+Extract a JPEG, embed a live MJPEG view or save a poster to disk.
 
 Turn RTSP cameras into pictures: a live MJPEG stream for any `<img>` tag,
 a JPEG snapshot URL, and a poster file on disk that stays current. The
@@ -115,7 +125,7 @@ flowchart LR
   },
   "streams": {
     "garage": {
-      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "url": "rtsp://127.0.0.1:554/Streaming/Channels/101",
       "on_demand": true,
       "mjpeg_fps": 5,
       "jpeg_quality": 75,
@@ -206,3 +216,62 @@ statically, built from the unmodified source by
 archive). To relink with another FFmpeg, build from source.
 Authors: [deepch](https://github.com/deepch) (streaming),
 [vdalex25](https://github.com/vdalex25) (web).
+
+## Local setup · Go 1.26.0+
+
+Use a test source you control. Keep credentials outside the checkout. Run one server at a time. Replace the example address with your own source before sharing this service.
+
+The viewer needs a C compiler, pkg-config and FFmpeg development libraries for a source build.
+
+```sh
+git clone https://github.com/deepch/RTSPtoImage.git
+cd RTSPtoImage
+go run . -config config.json
+```
+
+### Local sample · [config.json](config.json)
+
+```json
+{
+  "server": {
+    "http_port": ":8083"
+  },
+  "streams": {
+    "H264_AAC": {
+      "on_demand": true,
+      "url": "rtsp://127.0.0.1:8554/demo"
+    }
+  }
+}
+```
+
+Start [MediaMTX](https://github.com/bluenviron/mediamtx) on the same host, then run this synthetic publisher in a separate terminal. Stop it with Ctrl+C.
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=25 -c:v libx264 -bf 0 -g 25 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/demo
+```
+
+Open the page below. Check the first keyframe, codec support and firewall rules if the player stays blank.
+
+<http://127.0.0.1:8083/stream/player/H264_AAC> · [API](doc/api.md) `GET /stream/snapshot/H264_AAC`
+
+> The dynamic URL limit (1024 entries, 24 hours idle, HTTP 503 at capacity) applies to the branch after v1.0.0.
+
+### Docker Compose · Linux
+
+Build the image locally. The Compose example uses host networking on Linux. Use a private network.
+
+```sh
+docker compose -f doc/compose.yaml up --build
+```
+
+In a container, loopback points to the container. For a source on the host, use a reachable address in a private copy of the configuration.
+
+### Verify the checkout
+
+```sh
+go test -short ./...
+python3 .github/check_docs.py
+```
+
+Related projects · [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) · [RTSPtoWebRTC](https://github.com/deepch/RTSPtoWebRTC) · [vdk](https://github.com/deepch/vdk) · [MIT](LICENSE)

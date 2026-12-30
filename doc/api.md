@@ -152,7 +152,7 @@ GET /stream/url?url=rtsp%3A%2F%2Fuser%3Apass%40192.168.1.30%2Fstream1
 {"mjpeg": "/stream/mjpeg/url-3f9a1c0d2b7e4a61", "snapshot": "/stream/snapshot/url-3f9a1c0d2b7e4a61"}
 ```
 
-The server keeps up to 1024 dynamic URLs. A link expires after 24 hours
+**After v1.0.0.** The server keeps up to 1024 dynamic URLs. A link expires after 24 hours
 without a request or active session. Register the same URL again to restore
 the same link. At capacity, new URLs receive HTTP 503. Configured streams
 do not count toward this limit.
