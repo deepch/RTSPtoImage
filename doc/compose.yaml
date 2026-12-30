@@ -1,0 +1,10 @@
+# Linux host networking keeps local sources reachable.
+services:
+  rtsptoimage:
+    build: ..
+    network_mode: host
+    volumes:
+      - ../config.json:/app/config.json:ro
+      - posters:/app/posters
+volumes:
+  posters: {}
